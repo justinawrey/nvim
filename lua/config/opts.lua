@@ -1,3 +1,22 @@
+-- Use PowerShell for :terminal on Windows. Prefer PowerShell 7 when installed.
+if vim.fn.has('win32') == 1 then
+  local has_pwsh = vim.fn.executable('pwsh') == 1
+  vim.opt.shell = has_pwsh and 'pwsh' or 'powershell'
+
+  -- Use PowerShell syntax and UTF-8 for :!, filters, and :make as well.
+  local cmdflag = '-NoLogo -NoProfile -Command '
+    .. '[Console]::InputEncoding=[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new();'
+    .. "$PSDefaultParameterValues['Out-File:Encoding']='utf8';"
+  if has_pwsh then
+    cmdflag = cmdflag .. "$PSStyle.OutputRendering='PlainText';"
+  end
+  vim.opt.shellcmdflag = cmdflag
+  vim.opt.shellpipe = '> %s 2>&1'
+  vim.opt.shellquote = ''
+  vim.opt.shellxquote = ''
+  vim.opt.shelltemp = false
+end
+
 -- Get line numbers.
 vim.opt.number = true
 
