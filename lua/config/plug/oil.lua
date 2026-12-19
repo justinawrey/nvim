@@ -139,7 +139,7 @@ end
 oil.setup({
   keymaps = {
     ['<C-s>'] = { 'actions.select', opts = { horizontal = true } },
-    ['<C-w>'] = { 'actions.select', opts = { vertical = true } },
+    ['<C-w>'] = { 'actions.select', opts = { vertical = true }, nowait = true },
     ['<C-h>'] = { 'actions.toggle_hidden', mode = 'n' },
     ['<C-i>'] = {
       mode = 'n',
