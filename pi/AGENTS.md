@@ -16,18 +16,25 @@
 
 ## Coding Style
 
+### Guiding principles of extreme importance
+
 - Do not overengineer. Solve the problem asked, not the imagined future one.
-- No defensive programming or unnecessary invariant checking. Trust inputs
-  unless the task is explicitly about validation.
 - Write the simplest possible solution to the question at hand.
-- Favor early returns over continuous nesting when possible.
 - Favor easy to understand, "stupid simple" code over fancy abstractions or
   clever one-liners.
+- Do not create abstractions or interfaces until they are clearly warranted.
+- Less code is better.
+- When applicable, always follow existing patterns in the codebase rather than inventing new solutions.
+
+### More important principles
+
+- No defensive programming or unnecessary invariant checking. Trust inputs
+  unless the task is explicitly about validation.
+- Favor early returns over continuous nesting when possible.
 - Inline code used at only one call site instead of extracting it into a one-use
   function, even when this makes the calling function long.
 - Assign awaited results to named local variables before accessing or comparing
   them; do not parenthesize awaited expressions merely to save a line.
-- When applicable, always follow existing patterns in the codebase rather than inventing new solutions.
 - Add documentation comments to every public function explaining what it does and why.
   Do not explain what the function does in depth, keep the description terse with a focus on
   the larger picture. Do not include information that is evident from reading the code.
