@@ -9,71 +9,6 @@ local monitor = require('config.monitor')
 -- below; max_height still works as-is because monitors are side by side.
 local WIDTH = 0.7
 
-local pickerinclude_cache = {}
-
-local function normalize_path(path)
-  return vim.fs.normalize(path):gsub('/+$', '')
-end
-
-local function path_contains(parent, child)
-  parent = normalize_path(parent)
-  child = normalize_path(child)
-  return child == parent or vim.startswith(child, parent .. '/')
-end
-
-local function get_pickerinclude_paths(root)
-  local include_file = vim.fs.joinpath(root, '.pickerinclude')
-  local stat = vim.uv.fs_stat(include_file)
-
-  if stat == nil then
-    pickerinclude_cache[root] = nil
-    return nil
-  end
-
-  local cache_key = string.format('%s:%s', stat.mtime.sec, stat.mtime.nsec)
-  local cached = pickerinclude_cache[root]
-  if cached and cached.key == cache_key then
-    return cached.paths
-  end
-
-  local paths = {}
-  for line in io.lines(include_file) do
-    line = vim.trim(line)
-    if line ~= '' then
-      paths[#paths + 1] = normalize_path(vim.fs.joinpath(root, line))
-    end
-  end
-
-  pickerinclude_cache[root] = { key = cache_key, paths = paths }
-  return paths
-end
-
-local function is_outside_pickerinclude(name, bufnr)
-  local dir = oil.get_current_dir(bufnr)
-  if dir == nil then
-    return false
-  end
-
-  local root = vim.fs.root(dir, '.git')
-  if root == nil then
-    return false
-  end
-
-  local include_paths = get_pickerinclude_paths(root)
-  if include_paths == nil then
-    return false
-  end
-
-  local entry_path = normalize_path(vim.fs.joinpath(dir, name))
-  for _, include_path in ipairs(include_paths) do
-    if path_contains(include_path, entry_path) or path_contains(entry_path, include_path) then
-      return false
-    end
-  end
-
-  return true
-end
-
 local show_ignored = false
 local ignored_entries = setmetatable({}, { __mode = 'k' })
 
@@ -222,11 +157,11 @@ oil.setup({
   },
   view_options = {
     show_hidden = false,
-    is_hidden_file = function(name, bufnr)
+    is_hidden_file = function(name)
       if name == '..' then
         return false
       end
-      return name:match('^%.') ~= nil or name:match('%.meta$') ~= nil or is_outside_pickerinclude(name, bufnr)
+      return name:match('^%.') ~= nil or name:match('%.meta$') ~= nil
     end,
     is_always_hidden = function(name, bufnr)
       if show_ignored then

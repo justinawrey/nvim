@@ -240,28 +240,6 @@ local picker_ignore = {
   '*.anim',
 }
 
-local function picker_include_paths()
-  local root = Snacks.git.get_root() or vim.fn.getcwd()
-  local include_file = vim.fs.joinpath(root, '.pickerinclude')
-
-  if vim.uv.fs_stat(include_file) == nil then
-    return nil
-  end
-
-  local paths = {}
-  for line in io.lines(include_file) do
-    line = vim.trim(line)
-    if line ~= '' then
-      local path = vim.fs.normalize(vim.fs.joinpath(root, line))
-      if vim.uv.fs_stat(path) ~= nil then
-        paths[#paths + 1] = path
-      end
-    end
-  end
-
-  return paths, root
-end
-
 vim.keymap.set('n', '<leader><space>', function()
   Snacks.picker.buffers({
     win = {
@@ -277,26 +255,10 @@ vim.keymap.set('n', '<leader><space>', function()
   })
 end)
 vim.keymap.set('n', '<leader>sf', function()
-  local include_paths, root = picker_include_paths()
   Snacks.picker.files({
-    cwd = root,
     exclude = picker_ignore,
     hidden = false,
     ignored = false,
-    -- Search from the root so explicit include paths cannot bypass ignore rules.
-    transform = function(item, ctx)
-      if not include_paths or ctx.picker.opts.hidden then
-        return
-      end
-
-      local path = Snacks.picker.util.path(item)
-      for _, include_path in ipairs(include_paths) do
-        if path == include_path or vim.startswith(path, include_path .. '/') then
-          return
-        end
-      end
-      return false
-    end,
     win = {
       input = {
         keys = {
@@ -321,9 +283,7 @@ vim.keymap.set('n', '<leader>se', function()
   })
 end)
 vim.keymap.set('n', '<leader>sg', function()
-  local include_paths = picker_include_paths()
   Snacks.picker.grep({
-    dirs = include_paths,
     exclude = picker_ignore,
     hidden = false,
     ignored = false,
