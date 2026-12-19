@@ -10,6 +10,7 @@
 - Skip praise, apologies, and hedging. Just answer.
 - When a question has a short factual answer, give it and stop. Add context
   only if it changes the answer.
+- When I ask if you have any questions and you do not, never continue working without stopping to answer me first.
 
 ## Coding Style
 
@@ -24,3 +25,4 @@
   function, even when this makes the calling function long.
 - Assign awaited results to named local variables before accessing or comparing
   them; do not parenthesize awaited expressions merely to save a line.
+- When applicable, always follow existing patterns in the codebase rather than inventing new solutions.
