@@ -245,24 +245,21 @@ local function picker_include_paths()
   local include_file = vim.fs.joinpath(root, '.pickerinclude')
 
   if vim.uv.fs_stat(include_file) == nil then
-    return nil, false
+    return nil
   end
 
   local paths = {}
-  local has_file = false
   for line in io.lines(include_file) do
     line = vim.trim(line)
     if line ~= '' then
       local path = vim.fs.normalize(vim.fs.joinpath(root, line))
-      local stat = vim.uv.fs_stat(path)
-      if stat ~= nil then
+      if vim.uv.fs_stat(path) ~= nil then
         paths[#paths + 1] = path
-        has_file = has_file or stat.type == 'file'
       end
     end
   end
 
-  return #paths > 0 and paths or nil, has_file
+  return paths, root
 end
 
 vim.keymap.set('n', '<leader><space>', function()
@@ -280,14 +277,26 @@ vim.keymap.set('n', '<leader><space>', function()
   })
 end)
 vim.keymap.set('n', '<leader>sf', function()
-  local include_paths, include_has_file = picker_include_paths()
+  local include_paths, root = picker_include_paths()
   Snacks.picker.files({
-    dirs = include_paths,
-    -- fd only accepts directories as search roots; rg also accepts individual files.
-    cmd = include_has_file and 'rg' or nil,
+    cwd = root,
     exclude = picker_ignore,
     hidden = false,
     ignored = false,
+    -- Search from the root so explicit include paths cannot bypass ignore rules.
+    transform = function(item, ctx)
+      if not include_paths or ctx.picker.opts.hidden then
+        return
+      end
+
+      local path = Snacks.picker.util.path(item)
+      for _, include_path in ipairs(include_paths) do
+        if path == include_path or vim.startswith(path, include_path .. '/') then
+          return
+        end
+      end
+      return false
+    end,
     win = {
       input = {
         keys = {
