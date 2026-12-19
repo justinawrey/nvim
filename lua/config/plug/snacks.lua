@@ -52,11 +52,30 @@ local function center_on_monitor(layout)
   return layout
 end
 
+local vsplit_key = { 'edit_vsplit', mode = { 'n', 'i' } }
+
+-- Bypass source-specific confirm actions (tree navigation and session loading).
+local split_actions = {
+  edit_split = { action = 'jump', cmd = 'split' },
+  edit_vsplit = { action = 'jump', cmd = 'vsplit' },
+}
+
 snacks.setup({
   picker = {
     enable = true,
     main = { file = false },
     layout = { config = center_on_monitor },
+    win = {
+      input = { keys = { ['<C-w>'] = vsplit_key } },
+      list = { keys = { ['<C-w>'] = 'edit_vsplit' } },
+    },
+    sources = {
+      explorer = { actions = split_actions },
+      projects = {
+        actions = split_actions,
+        win = { input = { keys = { ['<C-w>'] = vsplit_key } } },
+      },
+    },
   },
 })
 
