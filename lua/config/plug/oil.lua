@@ -1,7 +1,9 @@
 local oil = require('oil')
 local cache = require('oil.cache')
+local config = require('oil.config')
 local fs = require('oil.fs')
 local util = require('oil.util')
+local view = require('oil.view')
 local monitor = require('config.monitor')
 
 -- Fraction of a single monitor the float should take. Oil resolves max_width/max_height
@@ -11,6 +13,24 @@ local WIDTH = 0.7
 
 local show_ignored = false
 local ignored_entries = setmetatable({}, { __mode = 'k' })
+
+local function update_float_titles()
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if vim.w[win].is_oil_win and vim.api.nvim_win_get_config(win).title then
+      vim.api.nvim_win_set_config(win, { title = util.get_title(win) })
+    end
+  end
+end
+
+-- Both Oil's default mapping and its public toggle call into the view.
+if not view._float_title_patched then
+  view._float_title_patched = true
+  local toggle_hidden = view.toggle_hidden
+  view.toggle_hidden = function()
+    toggle_hidden()
+    update_float_titles()
+  end
+end
 
 -- Classify a batch before Oil renders it so the view and save parser use the same result.
 local files = require('oil.adapters.files')
@@ -145,7 +165,6 @@ oil.setup({
       mode = 'n',
       desc = 'Toggle Git-ignored files and directories',
       callback = function()
-        local view = require('oil.view')
         for _, bufnr in ipairs(view.get_all_buffers()) do
           if vim.bo[bufnr].modified then
             vim.notify('Cannot toggle ignored files when you have unsaved changes', vim.log.levels.WARN)
@@ -154,6 +173,7 @@ oil.setup({
         end
         show_ignored = not show_ignored
         view.rerender_all_oil_buffers({ refetch = false })
+        update_float_titles()
       end,
     },
   },
@@ -176,6 +196,37 @@ oil.setup({
   float = {
     max_width = WIDTH,
     max_height = 0.7,
+    get_win_title = function(win)
+      local path = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))
+      local scheme, dir = util.parse_url(path)
+      if config.adapters[scheme] == 'files' then
+        path = vim.fn.fnamemodify(fs.posix_to_os_path(dir), ':~')
+      end
+
+      local hidden = config.view_options.show_hidden
+      if not hidden and not show_ignored then
+        return path
+      end
+
+      -- Reserve room for the flags so long paths don't push them off the border.
+      local width = vim.api.nvim_win_get_width(win) - 2 - (hidden and 4 or 0) - (show_ignored and 4 or 0)
+      if vim.api.nvim_strwidth(path) > width then
+        while path ~= '' and vim.api.nvim_strwidth(path) >= width do
+          path = vim.fn.strcharpart(path, 1)
+        end
+        path = '…' .. path
+      end
+
+      require('snacks').picker.config.setup()
+      local title = { { ' ' .. path .. ' ', 'FloatTitle' } }
+      if hidden then
+        vim.list_extend(title, { { ' h ', 'SnacksPickerToggleHidden' }, { ' ', 'FloatTitle' } })
+      end
+      if show_ignored then
+        vim.list_extend(title, { { ' i ', 'SnacksPickerToggleIgnored' }, { ' ', 'FloatTitle' } })
+      end
+      return title
+    end,
     -- Oil isn't a snacks picker, so it can't hook the shared picker layout; instead it
     -- exposes `override`, which gets the final window config just before the float is
     -- opened (while the current window is still the one '-' was pressed from). Re-anchor
