@@ -1,4 +1,7 @@
 local oil = require('oil')
+local cache = require('oil.cache')
+local fs = require('oil.fs')
+local util = require('oil.util')
 local monitor = require('config.monitor')
 
 -- Fraction of a single monitor the float should take. Oil resolves max_width/max_height
@@ -6,80 +9,53 @@ local monitor = require('config.monitor')
 -- below; max_height still works as-is because monitors are side by side.
 local WIDTH = 0.7
 
-local pickerinclude_cache = {}
+local show_ignored = false
+local ignored_entries = setmetatable({}, { __mode = 'k' })
 
-local function normalize_path(path)
-  return vim.fs.normalize(path):gsub('/+$', '')
-end
-
-local function path_contains(parent, child)
-  parent = normalize_path(parent)
-  child = normalize_path(child)
-  return child == parent or vim.startswith(child, parent .. '/')
-end
-
-local function get_pickerinclude_paths(root)
-  local include_file = vim.fs.joinpath(root, '.pickerinclude')
-  local stat = vim.uv.fs_stat(include_file)
-
-  if stat == nil then
-    pickerinclude_cache[root] = nil
-    return nil
+-- Classify a batch before Oil renders it so the view and save parser use the same result.
+local files = require('oil.adapters.files')
+local field_name = require('oil.constants').FIELD_NAME
+local list_files = files.list
+files.list = function(url, columns, callback)
+  local _, path = util.parse_url(url)
+  if (fs.is_windows and path == '/') or vim.fn.executable('git') == 0 then
+    return list_files(url, columns, callback)
   end
 
-  local cache_key = string.format('%s:%s', stat.mtime.sec, stat.mtime.nsec)
-  local cached = pickerinclude_cache[root]
-  if cached and cached.key == cache_key then
-    return cached.paths
+  local dir = fs.posix_to_os_path(path)
+  if not vim.fs.root(dir, '.git') then
+    return list_files(url, columns, callback)
   end
 
-  local paths = {}
-  for line in io.lines(include_file) do
-    line = vim.trim(line)
-    if line ~= '' then
-      paths[#paths + 1] = normalize_path(vim.fs.joinpath(root, line))
+  return list_files(url, columns, function(err, entries, fetch_more)
+    if err or not entries or #entries == 0 then
+      return callback(err, entries, fetch_more)
     end
-  end
 
-  pickerinclude_cache[root] = { key = cache_key, paths = paths }
-  return paths
-end
-
-local function is_outside_pickerinclude(name, bufnr)
-  if name == '..' then
-    return false
-  end
-
-  local dir = oil.get_current_dir(bufnr)
-  if dir == nil then
-    return false
-  end
-
-  local root = vim.fs.root(dir, '.git')
-  if root == nil then
-    return false
-  end
-
-  local include_paths = get_pickerinclude_paths(root)
-  if include_paths == nil then
-    return false
-  end
-
-  local entry_path = normalize_path(vim.fs.joinpath(dir, name))
-  for _, include_path in ipairs(include_paths) do
-    if path_contains(include_path, entry_path) or path_contains(entry_path, include_path) then
-      return false
+    local paths = {}
+    for i, entry in ipairs(entries) do
+      paths[i] = './' .. entry[field_name]
     end
-  end
 
-  return true
+    vim.system({ 'git', 'check-ignore', '-z', '--stdin' }, {
+      cwd = dir,
+      stdin = table.concat(paths, '\0') .. '\0',
+    }, function(result)
+      local ignored = {}
+      if result.code == 0 then
+        for ignored_path in vim.gsplit(result.stdout, '\0', { plain = true, trimempty = true }) do
+          ignored[ignored_path] = true
+        end
+      end
+      for i, entry in ipairs(entries) do
+        ignored_entries[entry] = ignored[paths[i]]
+      end
+      callback(nil, entries, fetch_more)
+    end)
+  end)
 end
 
 local function add_cs_meta_oil_actions(actions)
-  local util = require('oil.util')
-  local fs = require('oil.fs')
-  local cache = require('oil.cache')
-
   local function is_cs_file(url)
     return type(url) == 'string' and url:sub(-3) == '.cs'
   end
@@ -161,12 +137,39 @@ if not mutator._cs_meta_actions_patched then
 end
 
 oil.setup({
+  keymaps = {
+    ['<C-h>'] = { 'actions.toggle_hidden', mode = 'n' },
+    ['<C-i>'] = {
+      mode = 'n',
+      desc = 'Toggle Git-ignored files and directories',
+      callback = function()
+        local view = require('oil.view')
+        for _, bufnr in ipairs(view.get_all_buffers()) do
+          if vim.bo[bufnr].modified then
+            vim.notify('Cannot toggle ignored files when you have unsaved changes', vim.log.levels.WARN)
+            return
+          end
+        end
+        show_ignored = not show_ignored
+        view.rerender_all_oil_buffers({ refetch = false })
+      end,
+    },
+  },
   view_options = {
-    show_hidden = true,
+    show_hidden = false,
     is_hidden_file = function(name)
+      if name == '..' then
+        return false
+      end
       return name:match('^%.') ~= nil or name:match('%.meta$') ~= nil
     end,
-    is_always_hidden = is_outside_pickerinclude,
+    is_always_hidden = function(name, bufnr)
+      if show_ignored then
+        return false
+      end
+      local entry = cache.list_url(vim.api.nvim_buf_get_name(bufnr))[name]
+      return ignored_entries[entry] == true
+    end,
   },
   float = {
     max_width = WIDTH,

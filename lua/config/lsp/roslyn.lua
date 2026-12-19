@@ -25,8 +25,6 @@
 local uv = vim.uv
 local fs = vim.fs
 
-local group = vim.api.nvim_create_augroup('lspconfig.roslyn_ls', { clear = true })
-
 ---@param client vim.lsp.Client
 ---@param target string
 local function on_init_sln(client, target)
@@ -50,25 +48,48 @@ local function on_init_project(client, project_files)
 end
 
 ---@param client vim.lsp.Client
-local function refresh_diagnostics(client)
-  for buf, _ in pairs(vim.lsp.get_client_by_id(client.id).attached_buffers) do
-    if vim.api.nvim_buf_is_loaded(buf) then
-      client:request(
-        vim.lsp.protocol.Methods.textDocument_diagnostic,
-        { textDocument = vim.lsp.util.make_text_document_params(buf) },
-        nil,
-        buf
-      )
-    end
-  end
-end
-
-local function roslyn_handlers()
+local function roslyn_handlers(client)
+  -- Keep Roslyn's named providers for the post-load pull. An unqualified pull
+  -- writes to a separate namespace that Neovim's normal edit-time pulls never clear.
+  local providers = {}
   return {
-    ['workspace/projectInitializationComplete'] = function(_, _, ctx)
+    ['client/registerCapability'] = function(err, params, ctx)
+      for _, reg in ipairs(params.registrations) do
+        if reg.method == 'textDocument/diagnostic' then
+          local opts = reg.registerOptions
+          providers[reg.id] = opts and opts.identifier and opts or nil
+        end
+      end
+      return vim.lsp.handlers['client/registerCapability'](err, params, ctx)
+    end,
+    ['client/unregisterCapability'] = function(err, params, ctx)
+      for _, reg in ipairs(params.unregisterations) do
+        providers[reg.id] = nil
+      end
+      return vim.lsp.handlers['client/unregisterCapability'](err, params, ctx)
+    end,
+    ['workspace/projectInitializationComplete'] = function()
       vim.notify('Roslyn project initialization complete', vim.log.levels.INFO, { title = 'roslyn_ls' })
-      local client = assert(vim.lsp.get_client_by_id(ctx.client_id))
-      refresh_diagnostics(client)
+      for buf, language in pairs(client.attached_buffers) do
+        if vim.api.nvim_buf_is_loaded(buf) then
+          local doc = vim.lsp.util.make_text_document_params(buf)
+          local path = fs.normalize(vim.uri_to_fname(doc.uri))
+          for _, provider in pairs(providers) do
+            local selector = provider.documentSelector
+            local matches = not selector
+              or selector == vim.NIL
+              or vim.iter(selector):any(function(filter)
+                return (not filter.language or filter.language == language)
+                  and (not filter.scheme or vim.startswith(doc.uri, filter.scheme .. ':'))
+                  and (not filter.pattern or vim.glob.to_lpeg(filter.pattern):match(path))
+              end)
+            if matches then
+              local params = { textDocument = doc, identifier = provider.identifier }
+              client:request('textDocument/diagnostic', params, nil, buf)
+            end
+          end
+        end
+      end
       return vim.NIL
     end,
     ['razor/provideDynamicFileInfo'] = function(_, _, _)
@@ -160,7 +181,6 @@ vim.lsp.config['roslyn_ls'] = {
   },
 
   filetypes = { 'cs' },
-  handlers = roslyn_handlers(),
 
   commands = {
     ['roslyn.client.completionComplexEdit'] = function(command, ctx)
@@ -280,6 +300,7 @@ vim.lsp.config['roslyn_ls'] = {
   end,
   on_init = {
     function(client)
+      client.handlers = vim.tbl_extend('force', client.handlers, roslyn_handlers(client))
       local root_dir = client.config.root_dir
 
       -- try load first solution we find
@@ -298,22 +319,6 @@ vim.lsp.config['roslyn_ls'] = {
       end
     end,
   },
-
-  on_attach = function(client, bufnr)
-    -- avoid duplicate autocmds for same buffer
-    if vim.api.nvim_get_autocmds({ buffer = bufnr, group = group })[1] then
-      return
-    end
-
-    vim.api.nvim_create_autocmd({ 'BufWritePost', 'InsertLeave' }, {
-      group = group,
-      buffer = bufnr,
-      callback = function()
-        refresh_diagnostics(client)
-      end,
-      desc = 'roslyn_ls: refresh diagnostics',
-    })
-  end,
 
   capabilities = {
     -- HACK: Doesn't show any diagnostics if we do not set this to true
